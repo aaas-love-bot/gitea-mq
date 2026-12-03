@@ -255,7 +255,8 @@ func pollMergeBranchChecks(ctx context.Context, deps *Deps, result *PollResult) 
 				result.Errors = append(result.Errors, fmt.Errorf("get batch #%d checks: %w", b.ID, err))
 				continue
 			}
-			for ctxName, c := range checks {
+			for _, ctxName := range forge.PendingFirst(checks) {
+				c := checks[ctxName]
 				if forge.IsOwnContext(ctxName) {
 					continue
 				}
@@ -283,7 +284,8 @@ func pollMergeBranchChecks(ctx context.Context, deps *Deps, result *PollResult) 
 			continue
 		}
 
-		for ctxName, c := range checks {
+		for _, ctxName := range forge.PendingFirst(checks) {
+			c := checks[ctxName]
 			// gitea-mq/* mirrors are our own output, not external CI.
 			if forge.IsOwnContext(ctxName) {
 				continue

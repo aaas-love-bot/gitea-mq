@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/Mic92/gitea-mq/internal/store/pg"
@@ -359,4 +360,24 @@ func BlockedComment(deps []Dependency, owner, name string) string {
 	return fmt.Sprintf("⏸️ Removed from merge queue: this PR depends on %s, which is still open. "+
 		"The merge stays scheduled: the PR re-enters the queue on its own once that is closed.",
 		DependencyRefs(deps, owner, name))
+}
+
+// PendingFirst orders a status snapshot so pending checks come before finished
+// ones. A finished check can end the entry (failure, or the last required
+// success), and ending it closes the pending mirrors on the PR head. Mirroring a
+// pending check from the same snapshot afterwards would reopen it for good, so
+// the PR kept "Has started running" after its batch was gone.
+func PendingFirst(checks map[string]Check) []string {
+	names := make([]string, 0, len(checks))
+	for name := range checks {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		pi, pj := checks[names[i]].State == pg.CheckStatePending, checks[names[j]].State == pg.CheckStatePending
+		if pi != pj {
+			return pi
+		}
+		return names[i] < names[j]
+	})
+	return names
 }
