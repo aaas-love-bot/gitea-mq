@@ -391,3 +391,106 @@ func TestMergeLabelLookupErrorKeepsLabel(t *testing.T) {
 		t.Fatalf("RemoveLabel called %d times", n)
 	}
 }
+
+func labeledPR(labels ...string) func(context.Context, string, string) ([]forge.PR, error) {
+	return func(context.Context, string, string) ([]forge.PR, error) {
+		return []forge.PR{{Number: 7, State: "open", HeadSHA: "h7", BaseBranch: "main", Labels: labels}}, nil
+	}
+}
+
+func okMergeBranch(context.Context, string, string, string, string, string) (string, bool, error) {
+	return "m7", false, nil
+}
+
+func TestEnqueueActorAllowed(t *testing.T) {
+	deps, mock, svc, ctx, repoID := setupLabelTest(t)
+	deps.EnqueueActors = []string{"merge-queue", "Coordinator"}
+	mock.ListOpenPRsFn = labeledPR("merge-queue")
+	mock.CreateMergeBranchFn = okMergeBranch
+	mock.MergeLabelAdderFn = func(context.Context, string, string, int64, string) (string, bool, error) {
+		return "coordinator", true, nil
+	}
+
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e == nil {
+		t.Fatal("listed actor (case-insensitive) must enqueue")
+	}
+}
+
+func TestEnqueueActorForeignRefused(t *testing.T) {
+	deps, mock, svc, ctx, repoID := setupLabelTest(t)
+	deps.EnqueueActors = []string{"merge-queue"}
+	mock.ListOpenPRsFn = labeledPR("merge-queue")
+	mock.CreateMergeBranchFn = okMergeBranch
+	mock.MergeLabelAdderFn = func(context.Context, string, string, int64, string) (string, bool, error) {
+		return "claude-agent", true, nil
+	}
+
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e != nil {
+		t.Fatalf("foreign actor must not enqueue: %+v", e)
+	}
+	if rm := mock.CallsTo("RemoveLabel"); len(rm) != 1 || rm[0].Args[3] != "merge-queue" {
+		t.Fatalf("RemoveLabel calls = %+v", rm)
+	}
+	want := "enqueue refused: claude-agent not in GITEA_MQ_ENQUEUE_ACTORS"
+	if c := mock.CallsTo("Comment"); len(c) != 1 || !strings.Contains(c[0].Args[3].(string), want) {
+		t.Fatalf("Comment calls = %+v", c)
+	}
+}
+
+func TestEnqueueActorsUnsetKeepsOldBehaviour(t *testing.T) {
+	deps, mock, svc, ctx, repoID := setupLabelTest(t)
+	mock.ListOpenPRsFn = labeledPR("merge-queue")
+	mock.CreateMergeBranchFn = okMergeBranch
+	mock.MergeLabelAdderFn = func(context.Context, string, string, int64, string) (string, bool, error) {
+		return "anyone", true, nil
+	}
+
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e == nil {
+		t.Fatal("unset GITEA_MQ_ENQUEUE_ACTORS must keep old behaviour")
+	}
+}
+
+func TestHoldBeforeEnqueueBlocks(t *testing.T) {
+	deps, mock, svc, ctx, repoID := setupLabelTest(t)
+	deps.HoldLabel = "mq/hold"
+	mock.ListOpenPRsFn = labeledPR("merge-queue", "mq/hold")
+	mock.CreateMergeBranchFn = okMergeBranch
+
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e != nil {
+		t.Fatalf("held PR must not enqueue: %+v", e)
+	}
+}
+
+func TestHoldWhileQueuedDequeues(t *testing.T) {
+	deps, mock, svc, ctx, repoID := setupLabelTest(t)
+	deps.HoldLabel = "mq/hold"
+	mock.ListOpenPRsFn = labeledPR("merge-queue")
+	mock.CreateMergeBranchFn = okMergeBranch
+
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e == nil {
+		t.Fatal("PR must be queued before the hold")
+	}
+
+	mock.ListOpenPRsFn = labeledPR("merge-queue", "mq/hold")
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e != nil {
+		t.Fatalf("hold must dequeue: %+v", e)
+	}
+}

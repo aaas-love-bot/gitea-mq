@@ -93,7 +93,7 @@ func syncStateLabels(ctx context.Context, deps *Deps, result *PollResult, openPR
 
 		var have []string
 		for _, l := range pr.Labels {
-			if hasPrefixFold(l, deps.LabelPrefix) {
+			if hasPrefixFold(l, deps.LabelPrefix) && !strings.EqualFold(l, deps.HoldLabel) {
 				have = append(have, l)
 				if hasPrefixFold(l, batchPrefix) {
 					seenBatch[l] = true

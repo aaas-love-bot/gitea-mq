@@ -17,16 +17,20 @@ type Config struct {
 	Gitea  *GiteaConfig  // nil if unconfigured
 	Github *GithubConfig // nil if unconfigured
 
-	DatabaseURL         string
-	ListenAddr          string
-	WebhookPath         string
-	ExternalURL         string
-	BasePath            string
-	PollInterval        time.Duration
-	IdlePollInterval    time.Duration
-	CheckTimeout        time.Duration
-	RequiredChecks      []string
-	MergeLabel          string
+	DatabaseURL      string
+	ListenAddr       string
+	WebhookPath      string
+	ExternalURL      string
+	BasePath         string
+	PollInterval     time.Duration
+	IdlePollInterval time.Duration
+	CheckTimeout     time.Duration
+	RequiredChecks   []string
+	MergeLabel       string
+	// EnqueueActors, when non-empty, lists the logins whose merge label may enqueue a PR.
+	EnqueueActors []string
+	// HoldLabel blocks enqueue and dequeues a queued PR while present; empty disables.
+	HoldLabel           string
 	PriorityLabel       string
 	LabelPrefix         string
 	SkipQueueIfUpToDate bool
@@ -160,6 +164,16 @@ func Load() (*Config, error) {
 	}
 
 	cfg.PriorityLabel = os.Getenv("GITEA_MQ_PRIORITY_LABEL")
+
+	for _, a := range strings.Split(os.Getenv("GITEA_MQ_ENQUEUE_ACTORS"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			cfg.EnqueueActors = append(cfg.EnqueueActors, a)
+		}
+	}
+	cfg.HoldLabel = envOrDefault("GITEA_MQ_HOLD_LABEL", "mq/hold")
+	if cfg.HoldLabel == "none" {
+		cfg.HoldLabel = ""
+	}
 
 	cfg.LabelPrefix = envOrDefault("GITEA_MQ_LABEL_PREFIX", "mq/")
 	if cfg.LabelPrefix == "none" {

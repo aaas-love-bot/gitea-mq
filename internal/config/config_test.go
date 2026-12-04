@@ -300,3 +300,29 @@ func TestLoad_SecretFromFile(t *testing.T) {
 		t.Errorf("Token = %q, want tok", cfg.Gitea.Token)
 	}
 }
+
+func TestLoad_EnqueueActorsAndHoldLabel(t *testing.T) {
+	setEnv(t, withGitea(map[string]string{"GITEA_MQ_ENQUEUE_ACTORS": " merge-queue, coordinator ,,sf1 "}))
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.EnqueueActors, "|"); got != "merge-queue|coordinator|sf1" {
+		t.Fatalf("EnqueueActors = %q", got)
+	}
+	if cfg.HoldLabel != "mq/hold" {
+		t.Fatalf("HoldLabel default = %q", cfg.HoldLabel)
+	}
+	setEnv(t, withGitea(map[string]string{"GITEA_MQ_HOLD_LABEL": "none"}))
+	cfg, err = Load()
+	if err != nil || cfg.HoldLabel != "" || len(cfg.EnqueueActors) != 0 {
+		t.Fatalf("cfg = %+v err=%v", cfg, err)
+	}
+}
+
+func withGitea(extra map[string]string) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, giteaEnv)
+	maps.Copy(out, extra)
+	return out
+}

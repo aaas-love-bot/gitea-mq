@@ -127,6 +127,8 @@ func run() error {
 		CheckTimeout:        cfg.CheckTimeout,
 		FallbackChecks:      cfg.RequiredChecks,
 		MergeLabel:          cfg.MergeLabel,
+		EnqueueActors:       cfg.EnqueueActors,
+		HoldLabel:           cfg.HoldLabel,
 		PriorityLabel:       cfg.PriorityLabel,
 		LabelPrefix:         cfg.LabelPrefix,
 		SuccessTimeout:      5 * time.Minute,

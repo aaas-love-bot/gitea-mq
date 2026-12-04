@@ -30,6 +30,7 @@ const (
 	ReasonPushed         Reason = "pushed"
 	ReasonCancelled      Reason = "cancelled"
 	ReasonDraft          Reason = "draft"
+	ReasonHeld           Reason = "held"
 	ReasonBlocked        Reason = "blocked"
 	ReasonCheckFailed    Reason = "check_failed"
 	ReasonTimeout        Reason = "timeout"

@@ -38,6 +38,8 @@ type Deps struct {
 	CheckTimeout        time.Duration
 	FallbackChecks      []string
 	MergeLabel          string
+	EnqueueActors       []string
+	HoldLabel           string
 	PriorityLabel       string
 	LabelPrefix         string
 	SuccessTimeout      time.Duration
@@ -175,6 +177,8 @@ func (r *RepoRegistry) Add(ctx context.Context, ref forge.RepoRef) error {
 		ExternalURL:         r.deps.ExternalURL,
 		FallbackChecks:      r.deps.FallbackChecks,
 		MergeLabel:          r.deps.MergeLabel,
+		EnqueueActors:       r.deps.EnqueueActors,
+		HoldLabel:           r.deps.HoldLabel,
 		PriorityLabel:       r.deps.PriorityLabel,
 		LabelPrefix:         r.deps.LabelPrefix,
 		SuccessTimeout:      r.deps.SuccessTimeout,

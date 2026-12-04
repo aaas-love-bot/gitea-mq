@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/Mic92/gitea-mq/internal/batch"
@@ -35,6 +36,10 @@ type Deps struct {
 	FallbackChecks []string
 	// MergeLabel enqueues labeled PRs (stack-aware on GitHub); empty disables.
 	MergeLabel string
+	// EnqueueActors, when non-empty, restricts who may enqueue by merge label (case-insensitive logins).
+	EnqueueActors []string
+	// HoldLabel blocks enqueue and dequeues a queued PR while present; empty disables.
+	HoldLabel string
 	// PriorityLabel sorts queued PRs carrying it ahead of others; empty disables.
 	PriorityLabel string
 	// SuccessTimeout is how long a PR may sit in "success" without merging
@@ -128,6 +133,22 @@ func removePR(ctx context.Context, deps *Deps, result *PollResult, entry *pg.Que
 
 	slog.Info(opts.logMsg, append([]any{"pr", entry.PrNumber}, opts.logAttrs...)...)
 	return nil
+}
+
+func (deps *Deps) isHeld(pr *forge.PR) bool {
+	return deps.HoldLabel != "" && pr.HasLabel(deps.HoldLabel)
+}
+
+func (deps *Deps) actorAllowed(login string) bool {
+	if len(deps.EnqueueActors) == 0 {
+		return true
+	}
+	for _, a := range deps.EnqueueActors {
+		if strings.EqualFold(a, login) {
+			return true
+		}
+	}
+	return false
 }
 
 func (deps *Deps) isPriority(pr *forge.PR) bool {
@@ -302,7 +323,7 @@ func pollMergeBranchChecks(ctx context.Context, deps *Deps, result *PollResult) 
 func enqueueAutoMergePRs(ctx context.Context, deps *Deps, result *PollResult, openPRs []forge.PR) {
 	for i := range openPRs {
 		pr := &openPRs[i]
-		if !pr.AutoMergeEnabled {
+		if !pr.AutoMergeEnabled || deps.isHeld(pr) {
 			continue
 		}
 
@@ -379,7 +400,7 @@ func enqueueLabeledPRs(ctx context.Context, deps *Deps, result *PollResult, open
 	}
 	for i := range openPRs {
 		pr := &openPRs[i]
-		if !pr.HasLabel(deps.MergeLabel) {
+		if !pr.HasLabel(deps.MergeLabel) || deps.isHeld(pr) {
 			continue
 		}
 
@@ -399,6 +420,11 @@ func enqueueLabeledPRs(ctx context.Context, deps *Deps, result *PollResult, open
 		}
 		if !canMerge {
 			rejectMergeLabel(ctx, deps, result, pr.Number, login)
+			continue
+		}
+
+		if !deps.actorAllowed(login) {
+			rejectEnqueueActor(ctx, deps, result, pr.Number, login)
 			continue
 		}
 
@@ -439,6 +465,18 @@ func rejectMergeLabel(ctx context.Context, deps *Deps, result *PollResult, numbe
 	logutil.WarnIfErr(deps.Forge.Comment(ctx, deps.Owner, deps.Repo, number,
 		fmt.Sprintf("⚠️ Removed `%s`: it was added by %s, who lacks merge permission. A maintainer has to add it.", deps.MergeLabel, who)),
 		"comment on unauthorized merge label failed", "pr", number)
+}
+
+// rejectEnqueueActor removes the merge label of an actor outside EnqueueActors.
+func rejectEnqueueActor(ctx context.Context, deps *Deps, result *PollResult, number int64, login string) {
+	if err := deps.Forge.RemoveLabel(ctx, deps.Owner, deps.Repo, number, deps.MergeLabel); err != nil {
+		result.Errors = append(result.Errors, fmt.Errorf("remove merge label of foreign actor from PR #%d: %w", number, err))
+		return
+	}
+	slog.Warn("removed merge label added by an actor outside GITEA_MQ_ENQUEUE_ACTORS", "pr", number, "user", login)
+	logutil.WarnIfErr(deps.Forge.Comment(ctx, deps.Owner, deps.Repo, number,
+		fmt.Sprintf("enqueue refused: %s not in GITEA_MQ_ENQUEUE_ACTORS", login)),
+		"comment on refused enqueue failed", "pr", number)
 }
 
 // labeledStack is the PR's stack, or nil when it is not part of one.
@@ -664,6 +702,16 @@ func reconcileEntries(ctx context.Context, deps *Deps, result *PollResult, openP
 					comment:      "⚠️ Removed from merge queue: new commits were pushed. Please re-schedule the merge.",
 					advance:      true,
 					logMsg:       "removed PR due to new push",
+				},
+			},
+			{
+				when: isOpen && deps.isHeld(pr),
+				opts: removeOpts{
+					reason:       metrics.ReasonHeld,
+					cancelIntent: true,
+					comment:      fmt.Sprintf("⏸️ Removed from merge queue: `%s` is set. Remove it and re-add the merge label to re-queue.", deps.HoldLabel),
+					advance:      true,
+					logMsg:       "removed held PR from queue",
 				},
 			},
 			{

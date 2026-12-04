@@ -80,6 +80,8 @@ Variables marked `/ _FILE` can instead be read from the file named by
 | `GITEA_MQ_REQUIRED_CHECKS` | no | - | Fallback required CI contexts when branch protection has none (comma-separated) |
 | `GITEA_MQ_MERGE_LABEL` | no | `merge-queue` | Label that enqueues a PR (stack-aware on GitHub); set to `none` to disable |
 | `GITEA_MQ_PRIORITY_LABEL` | no | - | PRs carrying this label are tested ahead of unlabelled ones, without interrupting running tests |
+| `GITEA_MQ_ENQUEUE_ACTORS` | no | - | Comma list of logins allowed to enqueue by merge label; any other actor gets the label removed and a refusal comment. Unset = anyone with write access |
+| `GITEA_MQ_HOLD_LABEL` | no | `mq/hold` | A PR carrying this label is never enqueued and is dequeued while queued; set to `none` to disable |
 | `GITEA_MQ_LABEL_PREFIX` | no | `mq/` | Prefix of the queue state labels set on PRs (see [Queue labels](#queue-labels)); set to `none` to disable |
 | `GITEA_MQ_BATCH_MAX` | no | `1` | Max PRs tested together as one batch. `1` = batching off (legacy behaviour). `0` = everything currently queued |
 | `GITEA_MQ_BISECT_MAX_STEPS` | no | `0` | Cap on CI builds spent bisecting one batch. `0` = unlimited |
