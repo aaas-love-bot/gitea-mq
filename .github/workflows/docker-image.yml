@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+      - aaas/main
     tags:
       - "v*"
   workflow_dispatch:
@@ -10,7 +11,21 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+      - name: Setup Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            extra-substituters = https://cache.thalheim.io
+            extra-trusted-public-keys = cache.thalheim.io-1:R7msbosLEZKrxk/lKxf9BTjOOH7Ax3H0Qj0/6wiHOgc=
+      - name: Run go tests (package check, with postgres)
+        run: nix build .#checks.x86_64-linux.package-gitea-mq --print-build-logs
   build:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       packages: write
