@@ -125,8 +125,10 @@ type PR struct {
 	BaseBranch       string
 	HTMLURL          string
 	AutoMergeEnabled bool
-	Labels           []string
-	Draft            bool
+	// AutoMergeActor is the login that scheduled auto-merge; empty when unknown.
+	AutoMergeActor string
+	Labels         []string
+	Draft          bool
 }
 
 // HasLabel reports whether the PR carries the given label (case-insensitive,

@@ -22,3 +22,20 @@ func HasAutomergeScheduled(timeline []TimelineComment) bool {
 	}
 	return false
 }
+
+// AutomergeActor returns the login that scheduled the current auto-merge, or
+// "" when none is scheduled or the event carries no user.
+func AutomergeActor(timeline []TimelineComment) string {
+	for i := len(timeline) - 1; i >= 0; i-- {
+		switch timeline[i].Type {
+		case commentTypeAutomergeScheduled:
+			if timeline[i].User != nil {
+				return timeline[i].User.Login
+			}
+			return ""
+		case commentTypeAutomergeCancelled:
+			return ""
+		}
+	}
+	return ""
+}

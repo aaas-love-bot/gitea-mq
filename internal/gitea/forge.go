@@ -35,29 +35,31 @@ type giteaForge struct {
 type autoMergeEntry struct {
 	updatedAt time.Time
 	enabled   bool
+	actor     string
 }
 
 // autoMergeFor returns whether auto-merge is scheduled on pr, fetching the
 // timeline only when the PR changed since the last lookup.
-func (f *giteaForge) autoMergeFor(ctx context.Context, owner, name string, pr *PR) (bool, error) {
+func (f *giteaForge) autoMergeFor(ctx context.Context, owner, name string, pr *PR) (bool, string, error) {
 	key := fmt.Sprintf("%s/%s#%d", owner, name, pr.Index)
 	cacheable := !pr.UpdatedAt.IsZero()
 	if cacheable {
 		if v, ok := f.autoMerge.Load(key); ok {
 			if e := v.(autoMergeEntry); e.updatedAt.Equal(pr.UpdatedAt) {
-				return e.enabled, nil
+				return e.enabled, e.actor, nil
 			}
 		}
 	}
 	timeline, err := f.client.GetPRTimeline(ctx, owner, name, pr.Index)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	enabled := HasAutomergeScheduled(timeline)
+	actor := AutomergeActor(timeline)
 	if cacheable {
-		f.autoMerge.Store(key, autoMergeEntry{updatedAt: pr.UpdatedAt, enabled: enabled})
+		f.autoMerge.Store(key, autoMergeEntry{updatedAt: pr.UpdatedAt, enabled: enabled, actor: actor})
 	}
-	return enabled, nil
+	return enabled, actor, nil
 }
 
 // NewForge wraps a Gitea Client as a forge.Forge. baseURL is the Gitea
@@ -125,7 +127,7 @@ func (f *giteaForge) BranchHTMLURL(owner, name, branch string) string {
 	return fmt.Sprintf("%s/%s/%s/src/branch/%s", f.baseURL, owner, name, branch)
 }
 
-func toForgePR(pr *PR, autoMerge bool) forge.PR {
+func toForgePR(pr *PR, autoMerge bool, autoMergeActor string) forge.PR {
 	out := forge.PR{
 		Number:           pr.Index,
 		Title:            pr.Title,
@@ -133,6 +135,7 @@ func toForgePR(pr *PR, autoMerge bool) forge.PR {
 		Merged:           pr.HasMerged,
 		HTMLURL:          pr.HTMLURL,
 		AutoMergeEnabled: autoMerge,
+		AutoMergeActor:   autoMergeActor,
 		Draft:            pr.Draft,
 	}
 	if pr.User != nil {
@@ -163,11 +166,11 @@ func (f *giteaForge) ListOpenPRs(ctx context.Context, owner, name string) ([]for
 	}
 	out := make([]forge.PR, 0, len(prs))
 	for i := range prs {
-		autoMerge, err := f.autoMergeFor(ctx, owner, name, &prs[i])
+		autoMerge, actor, err := f.autoMergeFor(ctx, owner, name, &prs[i])
 		if err != nil {
 			return nil, fmt.Errorf("get timeline for PR #%d: %w", prs[i].Index, err)
 		}
-		out = append(out, toForgePR(&prs[i], autoMerge))
+		out = append(out, toForgePR(&prs[i], autoMerge, actor))
 	}
 	return out, nil
 }
@@ -177,11 +180,11 @@ func (f *giteaForge) GetPR(ctx context.Context, owner, name string, number int64
 	if err != nil {
 		return nil, err
 	}
-	autoMerge, err := f.autoMergeFor(ctx, owner, name, pr)
+	autoMerge, actor, err := f.autoMergeFor(ctx, owner, name, pr)
 	if err != nil {
 		return nil, err
 	}
-	fp := toForgePR(pr, autoMerge)
+	fp := toForgePR(pr, autoMerge, actor)
 	return &fp, nil
 }
 

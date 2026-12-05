@@ -326,6 +326,12 @@ func enqueueAutoMergePRs(ctx context.Context, deps *Deps, result *PollResult, op
 		if !pr.AutoMergeEnabled || deps.isHeld(pr) {
 			continue
 		}
+		// Auto-merge is a second way to enqueue: apply the same actor allowlist.
+		// An unknown scheduler fails closed when the list is set.
+		if !deps.actorAllowed(pr.AutoMergeActor) {
+			slog.Warn("auto-merge enqueue refused: actor not allowed", "pr", pr.Number, "actor", pr.AutoMergeActor)
+			continue
+		}
 
 		existing, err := deps.Queue.GetEntry(ctx, deps.RepoID, pr.Number)
 		if err != nil {

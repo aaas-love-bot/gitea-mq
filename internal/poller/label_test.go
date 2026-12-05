@@ -494,3 +494,51 @@ func TestHoldWhileQueuedDequeues(t *testing.T) {
 		t.Fatalf("hold must dequeue: %+v", e)
 	}
 }
+
+func autoMergePR(actor string) func(context.Context, string, string) ([]forge.PR, error) {
+	return func(context.Context, string, string) ([]forge.PR, error) {
+		return []forge.PR{{Number: 7, State: "open", HeadSHA: "h7", BaseBranch: "main", AutoMergeEnabled: true, AutoMergeActor: actor}}, nil
+	}
+}
+
+func TestAutoMergeForeignActorRefused(t *testing.T) {
+	deps, mock, svc, ctx, repoID := setupLabelTest(t)
+	deps.EnqueueActors = []string{"merge-queue"}
+	mock.ListOpenPRsFn = autoMergePR("claude-agent")
+	mock.CreateMergeBranchFn = okMergeBranch
+
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e != nil {
+		t.Fatalf("foreign auto-merge actor must not enqueue: %+v", e)
+	}
+}
+
+func TestAutoMergeUnknownActorRefused(t *testing.T) {
+	deps, mock, svc, ctx, repoID := setupLabelTest(t)
+	deps.EnqueueActors = []string{"merge-queue"}
+	mock.ListOpenPRsFn = autoMergePR("")
+	mock.CreateMergeBranchFn = okMergeBranch
+
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e != nil {
+		t.Fatalf("unknown auto-merge actor must fail closed: %+v", e)
+	}
+}
+
+func TestAutoMergeListedActorEnqueued(t *testing.T) {
+	deps, mock, svc, ctx, repoID := setupLabelTest(t)
+	deps.EnqueueActors = []string{"merge-queue", "Coordinator"}
+	mock.ListOpenPRsFn = autoMergePR("coordinator")
+	mock.CreateMergeBranchFn = okMergeBranch
+
+	if _, err := poller.PollOnce(ctx, deps); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEntry(ctx, repoID, 7); e == nil {
+		t.Fatal("listed auto-merge actor must enqueue")
+	}
+}
