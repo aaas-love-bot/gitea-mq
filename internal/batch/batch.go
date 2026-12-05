@@ -51,6 +51,9 @@ type Engine struct {
 	CheckTimeout   time.Duration
 	FallbackChecks []string
 	MergeLabel     string
+	// HoldLabel, when set, is re-read from the forge right before landing; a
+	// member that carries it is dropped instead of fast-forwarded.
+	HoldLabel string
 	// SkipIfUpToDate lands a single up-to-date PR by fast-forwarding to its
 	// head instead of building a batch branch.
 	SkipIfUpToDate bool
@@ -391,6 +394,18 @@ func (e *Engine) HandlePass(ctx context.Context, b *pg.Batch) error {
 		return err
 	}
 	if held {
+		if len(b.CurrentIds) == 0 {
+			return e.next(ctx, b)
+		}
+		return e.rebuild(ctx, b)
+	}
+	// The label may have been set while the batch was testing; the fast-forward
+	// would land it regardless, so read it fresh.
+	labelHeld, err := e.holdLabelBlocked(ctx, b, entries)
+	if err != nil {
+		return err
+	}
+	if labelHeld {
 		if len(b.CurrentIds) == 0 {
 			return e.next(ctx, b)
 		}
@@ -906,5 +921,44 @@ func (e *Engine) holdBlocked(ctx context.Context, b *pg.Batch, entries []pg.Queu
 		return ok
 	})
 	slog.Info("batch members held back by open dependencies", "batch", b.ID, "held", len(blocked), "current", len(b.CurrentIds))
+	return true, nil
+}
+
+// holdLabelBlocked drops members that carry the hold label on the forge right
+// now. Like holdBlocked, all lookups happen before any change, so a forge error
+// lands nothing and leaves the batch untouched.
+func (e *Engine) holdLabelBlocked(ctx context.Context, b *pg.Batch, entries []pg.QueueEntry) (bool, error) {
+	if e.HoldLabel == "" {
+		return false, nil
+	}
+	held := make(map[int64]bool)
+	for i := range entries {
+		pr, err := e.Forge.GetPR(ctx, e.Owner, e.Repo, entries[i].PrNumber)
+		if err != nil {
+			return false, fmt.Errorf("check hold label of PR #%d: %w", entries[i].PrNumber, err)
+		}
+		if pr.HasLabel(e.HoldLabel) {
+			held[entries[i].ID] = true
+		}
+	}
+	if len(held) == 0 {
+		return false, nil
+	}
+	for i := range entries {
+		ent := &entries[i]
+		if !held[ent.ID] {
+			continue
+		}
+		logutil.WarnIfErr(e.Forge.SetMQStatus(ctx, e.Owner, e.Repo, ent.PrHeadSha, forge.MQStatus{
+			State: pg.CheckStatePending, Description: "On hold (" + e.HoldLabel + ")", TargetURL: e.prURL(ent.PrNumber),
+		}), "set mq status failed", "pr", ent.PrNumber)
+		merge.SkipPendingMirroredChecks(ctx, e.Forge, e.Owner, e.Repo, ent.PrHeadSha)
+		logutil.WarnIfErr(e.Forge.Comment(ctx, e.Owner, e.Repo, ent.PrNumber,
+			"⏸️ Removed from merge queue: the `"+e.HoldLabel+"` label was set while the batch was testing. Remove the label to re-enqueue."),
+			"post comment failed", "pr", ent.PrNumber)
+		b.EjectedIds = append(b.EjectedIds, ent.ID)
+	}
+	b.CurrentIds = slices.DeleteFunc(b.CurrentIds, func(id int64) bool { return held[id] })
+	slog.Info("batch members held back by hold label", "batch", b.ID, "held", len(held), "current", len(b.CurrentIds))
 	return true, nil
 }
